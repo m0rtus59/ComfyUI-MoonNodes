@@ -10,7 +10,7 @@ class MoonToggleSwitch:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "selected_index": ("INT", {"default": 0, "min": 0, "max": 64, "step": 1}),
+                "selected_index": ("INT", {"default": 0, "min": 0, "max": 64, "step": 1, "socketless": True}),
             },
             "optional": {
                 # Exactly 2 inputs by default (NOT 3)

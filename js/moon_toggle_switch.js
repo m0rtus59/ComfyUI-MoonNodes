@@ -1,33 +1,45 @@
 import { app } from "../../../scripts/app.js";
 
-// Bulletproof CSS isolation between Vue and Classic LiteGraph:
-// 1. In Vue mode (.comfy-vue-node), ALWAYS display flex
-// 2. In LiteGraph canvas mode (.dom-widget), ALWAYS hide and disable pointer-events
 if (!document.getElementById("moon-toggle-switch-style")) {
     const style = document.createElement("style");
     style.id = "moon-toggle-switch-style";
     style.textContent = `
-        .comfy-vue-node .moon-toggle-vue-container,
-        .vue-node .moon-toggle-vue-container {
-            display: flex !important;
-            pointer-events: auto !important;
-        }
-        .dom-widget:has(.moon-toggle-vue-container),
-        .dom-widget .moon-toggle-vue-container {
+        /* Classic LiteGraph mode: hide Vue anchor/overlay completely */
+        .dom-widget:has(.moon-toggle-vue-anchor),
+        .dom-widget .moon-toggle-vue-anchor,
+        .dom-widget .moon-toggle-vue-overlay {
             display: none !important;
             pointer-events: none !important;
             visibility: hidden !important;
         }
-        .moon-toggle-vue-container {
-            position: absolute !important;
-            top: 32px !important;
-            left: 16px !important;
-            right: 48px !important;
-            width: auto !important;
-            z-index: 10;
+        /* Vue mode: 0px lifecycle anchor inside .lg-node-widgets */
+        .moon-toggle-vue-anchor {
+            width: 100%;
+            height: 0px;
+            min-height: 0px;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            pointer-events: none;
+        }
+        /* Vue mode: overlay mounted directly on outer .lg-node shell */
+        .moon-toggle-vue-overlay {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 20;
+            user-select: none;
         }
     `;
     document.head.appendChild(style);
+}
+
+function isVueNodesMode() {
+    return Boolean(
+        app.canvas?.vueNodesMode ||
+        app.ui?.settings?.getSettingValue?.("Comfy.VueNodes.Enabled") ||
+        document.querySelector(".comfy-vue-node, .vue-node, .lg-node")
+    );
 }
 
 function neutralizeWidget(w) {
@@ -49,6 +61,60 @@ function neutralizeWidget(w) {
     }
 }
 
+function getSwitchInputEntries(node) {
+    const entries = [];
+    if (!node.inputs) return entries;
+    for (let slotIndex = 0; slotIndex < node.inputs.length; slotIndex++) {
+        const inp = node.inputs[slotIndex];
+        if (inp?.name?.startsWith("input_")) {
+            entries.push({ input: inp, slotIndex, switchIndex: entries.length });
+        }
+    }
+    return entries;
+}
+
+function isSlotConnected(node, slotIndex) {
+    if (typeof node.isInputConnected === "function") {
+        return node.isInputConnected(slotIndex);
+    }
+    return node.inputs?.[slotIndex]?.link != null;
+}
+
+function getInputSlotLocalY(node, slotIndex, fallbackRowIndex) {
+    const pos = typeof node.getInputPos === "function"
+        ? node.getInputPos(slotIndex)
+        : node.getConnectionPos?.(true, slotIndex);
+
+    if (pos && !isNaN(pos[1]) && !isNaN(node.pos?.[1])) {
+        return pos[1] - node.pos[1];
+    }
+    if (node.inputs?.[slotIndex]?.pos && !isNaN(node.inputs[slotIndex].pos[1])) {
+        return node.inputs[slotIndex].pos[1];
+    }
+    return 14 + fallbackRowIndex * 20;
+}
+
+function getVueInputSlotLocalY(node, overlayEl, slotIndex, fallbackRowIndex) {
+    const pos = typeof node.getInputPos === "function"
+        ? node.getInputPos(slotIndex)
+        : node.getConnectionPos?.(true, slotIndex);
+
+    const canvas = app.canvas;
+    const canvasEl = canvas?.canvas;
+    const ds = canvas?.ds;
+
+    if (pos && !isNaN(pos[1]) && canvasEl && ds && ds.scale) {
+        const canvasRect = canvasEl.getBoundingClientRect();
+        const overlayRect = overlayEl.getBoundingClientRect();
+        if (overlayRect.height > 0) {
+            const dotScreenY = canvasRect.top + (pos[1] + ds.offset[1]) * ds.scale;
+            return (dotScreenY - overlayRect.top) / ds.scale;
+        }
+    }
+
+    return getInputSlotLocalY(node, slotIndex, fallbackRowIndex) + 37;
+}
+
 function getCustomLabel(node, index) {
     if (node.properties?.custom_labels?.[index]) {
         return node.properties.custom_labels[index];
@@ -56,9 +122,8 @@ function getCustomLabel(node, index) {
     return `Input ${index + 1}`;
 }
 
-// Your tuned compact height formula
-function getSnugHeight(numInputs) {
-    return (numInputs * 20) + 10;
+function getSnugHeight(numRows) {
+    return (numRows * 20) + 10;
 }
 
 app.registerExtension({
@@ -67,21 +132,27 @@ app.registerExtension({
         if (nodeData.name !== "MoonToggleSwitch") return;
 
         function syncSockets(node) {
-            if (!node.inputs) return;
-            const targetShape = (node.inputs[0]?.shape !== undefined && node.inputs[0]?.shape !== 0) 
-                ? node.inputs[0].shape 
-                : 7;
+            const switchEntries = getSwitchInputEntries(node);
+            if (switchEntries.length === 0) return;
 
-            for (let i = 0; i < node.inputs.length; i++) {
-                node.inputs[i].shape = targetShape;
-                node.inputs[i].label = " ";
+            const firstShape = switchEntries[0].input?.shape;
+            const targetShape = (firstShape !== undefined && firstShape !== 0) ? firstShape : 7;
+
+            for (const { input } of switchEntries) {
+                input.shape = targetShape;
+                input.label = " ";
             }
         }
 
         function updateNodeSize(node) {
-            const numInputs = node.inputs ? node.inputs.length : 2;
-            const snugHeight = getSnugHeight(numInputs);
-            const snugWidth = Math.max(node.size[0] || 160, 140);
+            const switchEntries = getSwitchInputEntries(node);
+            const extraInputs = (node.inputs || []).filter(
+                inp => !inp?.name?.startsWith("input_")
+            ).length;
+            const totalRows = Math.max(2, switchEntries.length) + extraInputs;
+
+            const snugHeight = getSnugHeight(totalRows);
+            const snugWidth = Math.max(node.size?.[0] || 160, 140);
 
             if (node.setSize) {
                 node.setSize([snugWidth, snugHeight]);
@@ -91,61 +162,120 @@ app.registerExtension({
             node.min_size = [140, snugHeight];
         }
 
+        function ensureValidSelectedIndex(node) {
+            const valWidget = node.widgets?.find(w => w.name === "selected_index");
+            if (!valWidget) return;
+
+            const switchEntries = getSwitchInputEntries(node);
+            const connectedEntries = switchEntries.filter(
+                ({ slotIndex }) => isSlotConnected(node, slotIndex)
+            );
+
+            if (connectedEntries.length === 0) {
+                if (valWidget.value >= switchEntries.length) {
+                    valWidget.value = 0;
+                }
+                return;
+            }
+
+            const currentIsConnected = connectedEntries.some(
+                ({ switchIndex }) => switchIndex === valWidget.value
+            );
+
+            if (!currentIsConnected) {
+                const fallback = connectedEntries[0].switchIndex;
+                valWidget.value = fallback;
+                if (valWidget._state) valWidget._state.value = fallback;
+                if (valWidget.callback) valWidget.callback(fallback);
+            }
+        }
+
         function handleDynamicInputs(node) {
             if (!node.inputs || node.inputs.length === 0) return;
             if (node._isConfiguring || node.configuring) return;
 
-            let maxConnectedIdx = -1;
-            for (let i = 0; i < node.inputs.length; i++) {
-                if (node.inputs[i].link != null) {
-                    maxConnectedIdx = i;
+            // Remove leftover unconnected selected_index socket from older saved workflows
+            for (let i = node.inputs.length - 1; i >= 0; i--) {
+                if (node.inputs[i]?.name === "selected_index" && !isSlotConnected(node, i)) {
+                    node.removeInput(i);
                 }
             }
 
-            const targetCount = Math.max(2, maxConnectedIdx + 2);
+            let switchEntries = getSwitchInputEntries(node);
 
-            while (node.inputs.length > targetCount) {
-                node.removeInput(node.inputs.length - 1);
+            let maxConnectedSwitchIdx = -1;
+            for (const { slotIndex, switchIndex } of switchEntries) {
+                if (isSlotConnected(node, slotIndex)) {
+                    maxConnectedSwitchIdx = switchIndex;
+                }
             }
 
-            while (node.inputs.length < targetCount) {
-                const nextIdx = node.inputs.length + 1;
+            const targetCount = Math.max(2, maxConnectedSwitchIdx + 2);
+
+            while (switchEntries.length > targetCount) {
+                const last = switchEntries[switchEntries.length - 1];
+                node.removeInput(last.slotIndex);
+                switchEntries = getSwitchInputEntries(node);
+            }
+
+            while (switchEntries.length < targetCount) {
+                const nextIdx = switchEntries.length + 1;
                 const newInput = node.addInput(`input_${nextIdx}`, "*");
                 newInput.shape = 7;
                 newInput.label = " ";
+                switchEntries = getSwitchInputEntries(node);
             }
 
             if (node.properties?.custom_labels) {
                 for (const k in node.properties.custom_labels) {
-                    if (parseInt(k, 10) >= node.inputs.length) {
+                    if (parseInt(k, 10) >= switchEntries.length) {
                         delete node.properties.custom_labels[k];
                     }
                 }
             }
 
-            const valWidget = node.widgets?.find(w => w.name === "selected_index");
-            if (valWidget && valWidget.value >= node.inputs.length) {
-                valWidget.value = Math.max(0, node.inputs.length - 1);
-            }
-
+            ensureValidSelectedIndex(node);
             syncSockets(node);
             updateNodeSize(node);
             if (node.renderVueDOM) node.renderVueDOM();
         }
 
+        const origArrange = nodeType.prototype.arrange;
+        if (origArrange) {
+            nodeType.prototype.arrange = function () {
+                origArrange.apply(this, arguments);
+                const switchEntries = getSwitchInputEntries(this);
+                let nextY = 14 + switchEntries.length * 20;
+                for (let i = 0; i < (this.inputs?.length || 0); i++) {
+                    const inp = this.inputs[i];
+                    if (!inp?.name?.startsWith("input_") && inp?.pos) {
+                        inp.pos[1] = nextY;
+                        nextY += 20;
+                    }
+                }
+            };
+        }
+
         nodeType.prototype.computeSize = function () {
-            const numInputs = this.inputs ? this.inputs.length : 2;
-            return [140, getSnugHeight(numInputs)];
+            const switchCount = getSwitchInputEntries(this).length || 2;
+            const extraCount = (this.inputs || []).filter(
+                inp => !inp?.name?.startsWith("input_")
+            ).length;
+            return [140, getSnugHeight(switchCount + extraCount)];
         };
 
         nodeType.prototype.onResize = function (size) {
-            const minH = getSnugHeight(this.inputs ? this.inputs.length : 2);
+            const switchCount = getSwitchInputEntries(this).length || 2;
+            const extraCount = (this.inputs || []).filter(
+                inp => !inp?.name?.startsWith("input_")
+            ).length;
+            const minH = getSnugHeight(switchCount + extraCount);
             if (size[0] < 140) size[0] = 140;
             if (size[1] < minH) size[1] = minH;
         };
 
         const origConfigure = nodeType.prototype.configure;
-        nodeType.prototype.configure = function (info) {
+        nodeType.prototype.configure = function () {
             this._isConfiguring = true;
             try {
                 if (origConfigure) {
@@ -156,7 +286,6 @@ app.registerExtension({
             }
 
             this.show_slot_names = false;
-            this.widgets_up = true;
             handleDynamicInputs(this);
             syncSockets(this);
             updateNodeSize(this);
@@ -169,7 +298,6 @@ app.registerExtension({
             const node = this;
 
             node.show_slot_names = false;
-            node.widgets_up = true;
             node.properties = node.properties || {};
             node.properties.custom_labels = node.properties.custom_labels || {};
 
@@ -181,44 +309,131 @@ app.registerExtension({
             updateNodeSize(node);
 
             // ==========================================
-            // VUE FRONTEND DOM CONTAINER
+            // VUE FRONTEND ANCHOR + ALIGNED OVERLAY
             // ==========================================
-            const domContainer = document.createElement("div");
-            domContainer.className = "moon-toggle-vue-container";
-            domContainer.style.display = "flex";
-            domContainer.style.flexDirection = "column";
-            domContainer.style.gap = "0px";
-            domContainer.style.padding = "0px";
-            domContainer.style.margin = "0px";
-            domContainer.style.boxSizing = "border-box";
-            domContainer.style.userSelect = "none";
+            const domAnchor = document.createElement("div");
+            domAnchor.className = "moon-toggle-vue-anchor";
+            node.domContainer = domAnchor;
 
-            node.domContainer = domContainer;
+            const overlayEl = document.createElement("div");
+            overlayEl.className = "moon-toggle-vue-overlay";
+            node._vueOverlay = overlayEl;
+
+            let observedNodeEl = null;
+            let nodeResizeObserver = null;
+            let syncRafId = 0;
+
+            function collapseEmptyWidgetSpace(nodeEl) {
+                let topWidgetBranch = null;
+                let cur = domAnchor.parentElement;
+                while (cur && cur !== nodeEl) {
+                    if (cur.contains(overlayEl)) break;
+                    if (cur.textContent.trim() !== "") break;
+                    if (cur.querySelector("[data-slot-key]")) break;
+                    topWidgetBranch = cur;
+                    cur = cur.parentElement;
+                }
+                if (topWidgetBranch) {
+                    topWidgetBranch.style.display = "none";
+                }
+            }
+
+            function syncVueOverlayLayout() {
+                if (!domAnchor.isConnected || !isVueNodesMode()) {
+                    overlayEl.style.display = "none";
+                    return;
+                }
+
+                const nodeEl = domAnchor.closest(".lg-node, .comfy-vue-node, .vue-node, [data-node-id]");
+                if (!nodeEl) {
+                    overlayEl.style.display = "none";
+                    return;
+                }
+
+                collapseEmptyWidgetSpace(nodeEl);
+
+                if (overlayEl.parentElement !== nodeEl) {
+                    nodeEl.appendChild(overlayEl);
+                }
+
+                if (observedNodeEl !== nodeEl) {
+                    if (nodeResizeObserver) nodeResizeObserver.disconnect();
+                    observedNodeEl = nodeEl;
+                    nodeResizeObserver = new ResizeObserver(() => scheduleVueSync());
+                    nodeResizeObserver.observe(nodeEl);
+                }
+
+                if (node.flags?.collapsed || nodeEl.offsetHeight < 48) {
+                    overlayEl.style.display = "none";
+                    return;
+                }
+
+                overlayEl.style.display = "block";
+
+                const rows = overlayEl.children;
+                for (let r = 0; r < rows.length; r++) {
+                    const row = rows[r];
+                    const slotIdx = parseInt(row.dataset.slotIndex || String(r), 10);
+                    const centerY = getVueInputSlotLocalY(node, overlayEl, slotIdx, r);
+
+                    const newTop = Math.round((centerY - 9) * 10) / 10;
+                    if (Math.abs((parseFloat(row.style.top) || 0) - newTop) > 0.2) {
+                        row.style.top = `${newTop}px`;
+                    }
+                }
+            }
+
+            function scheduleVueSync() {
+                if (syncRafId) cancelAnimationFrame(syncRafId);
+                syncRafId = requestAnimationFrame(() => {
+                    syncRafId = 0;
+                    syncVueOverlayLayout();
+                });
+            }
+
+            const anchorObserver = new ResizeObserver(() => {
+                scheduleVueSync();
+            });
+            anchorObserver.observe(domAnchor);
 
             function updateActiveVisuals(newIndex) {
+                const switchEntries = getSwitchInputEntries(node);
+                const target = switchEntries.find(e => e.switchIndex === newIndex);
+                if (!target || !isSlotConnected(node, target.slotIndex)) return;
+
                 if (valWidget) {
                     valWidget.value = newIndex;
                     if (valWidget._state) valWidget._state.value = newIndex;
                     if (valWidget.callback) valWidget.callback(newIndex);
                 }
 
-                const rows = domContainer.children;
+                const rows = overlayEl.children;
                 for (let r = 0; r < rows.length; r++) {
-                    const active = (r === newIndex);
-                    const rPill = rows[r].querySelector(".moon-pill");
-                    const rDot = rows[r].querySelector(".moon-dot");
-                    const rLabel = rows[r].querySelector(".moon-label");
+                    const row = rows[r];
+                    const connected = row.dataset.connected === "1";
+                    const active = connected && (r === newIndex);
+                    const rPill = row.querySelector(".moon-pill");
+                    const rDot = row.querySelector(".moon-dot");
+                    const rLabel = row.querySelector(".moon-label");
 
                     if (rPill) {
-                        rPill.style.border = active ? "1px solid #475a6e" : "1px solid #333333";
-                        rPill.style.backgroundColor = active ? "#222830" : "#181818";
+                        rPill.style.border = active
+                            ? "1px solid #475a6e"
+                            : (connected ? "1px solid #333333" : "1px solid #262626");
+                        rPill.style.backgroundColor = active
+                            ? "#222830"
+                            : (connected ? "#181818" : "#141414");
                     }
                     if (rDot) {
                         rDot.style.left = active ? "16px" : "2px";
-                        rDot.style.backgroundColor = active ? "#7d99af" : "#2d2d2d";
+                        rDot.style.backgroundColor = active
+                            ? "#7d99af"
+                            : (connected ? "#2d2d2d" : "#202020");
                     }
                     if (rLabel) {
-                        rLabel.style.color = active ? "#ffffff" : "#777777";
+                        rLabel.style.color = active
+                            ? "#ffffff"
+                            : (connected ? "#777777" : "#484848");
                     }
                 }
                 if (node.setDirtyCanvas) node.setDirtyCanvas(true, true);
@@ -226,21 +441,28 @@ app.registerExtension({
             }
 
             node.renderVueDOM = function () {
-                domContainer.innerHTML = "";
+                overlayEl.innerHTML = "";
                 const curSelected = valWidget ? valWidget.value : 0;
+                const switchEntries = getSwitchInputEntries(node);
 
-                for (let i = 0; i < (node.inputs?.length || 0); i++) {
-                    const isSelected = (curSelected === i);
+                for (const { slotIndex, switchIndex: i } of switchEntries) {
+                    const connected = isSlotConnected(node, slotIndex);
+                    const isSelected = connected && (curSelected === i);
                     const currentLabelText = getCustomLabel(node, i);
 
                     const row = document.createElement("div");
+                    row.dataset.slotIndex = String(slotIndex);
+                    row.dataset.connected = connected ? "1" : "0";
+                    row.style.position = "absolute";
+                    row.style.left = "16px";
+                    row.style.top = `${14 + i * 20 - 10}px`;
                     row.style.height = "20px";
+                    row.style.maxWidth = "calc(100% - 82px)";
                     row.style.display = "flex";
                     row.style.alignItems = "center";
                     row.style.gap = "8px";
-                    row.style.cursor = "pointer";
-                    row.style.paddingLeft = "4px";
-                    row.style.width = "fit-content";
+                    row.style.pointerEvents = "none";
+                    row.style.opacity = connected ? "1" : "0.45";
 
                     const pill = document.createElement("div");
                     pill.className = "moon-pill";
@@ -249,9 +471,15 @@ app.registerExtension({
                     pill.style.borderRadius = "7px";
                     pill.style.position = "relative";
                     pill.style.boxSizing = "border-box";
-                    pill.style.border = isSelected ? "1px solid #475a6e" : "1px solid #333333";
-                    pill.style.backgroundColor = isSelected ? "#222830" : "#181818";
+                    pill.style.border = isSelected
+                        ? "1px solid #475a6e"
+                        : (connected ? "1px solid #333333" : "1px solid #262626");
+                    pill.style.backgroundColor = isSelected
+                        ? "#222830"
+                        : (connected ? "#181818" : "#141414");
                     pill.style.flexShrink = "0";
+                    pill.style.pointerEvents = connected ? "auto" : "none";
+                    pill.style.cursor = connected ? "pointer" : "default";
 
                     const dot = document.createElement("div");
                     dot.className = "moon-dot";
@@ -261,31 +489,51 @@ app.registerExtension({
                     dot.style.position = "absolute";
                     dot.style.top = "2px";
                     dot.style.left = isSelected ? "16px" : "2px";
-                    dot.style.backgroundColor = isSelected ? "#7d99af" : "#2d2d2d";
+                    dot.style.backgroundColor = isSelected
+                        ? "#7d99af"
+                        : (connected ? "#2d2d2d" : "#202020");
 
                     pill.appendChild(dot);
 
-                    pill.onclick = (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        updateActiveVisuals(i);
-                    };
+                    if (connected) {
+                        ["pointerdown", "mousedown"].forEach(ev => {
+                            pill.addEventListener(ev, e => e.stopPropagation());
+                        });
+                        pill.onclick = (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            updateActiveVisuals(i);
+                        };
+                    }
 
                     const label = document.createElement("span");
                     label.className = "moon-label";
                     label.innerText = currentLabelText;
                     label.style.fontSize = "11px";
                     label.style.fontFamily = "sans-serif";
-                    label.style.color = isSelected ? "#ffffff" : "#777777";
+                    label.style.color = isSelected
+                        ? "#ffffff"
+                        : (connected ? "#777777" : "#484848");
                     label.style.userSelect = "none";
-                    label.style.cursor = "pointer";
-                    label.title = "Click to select, double-click to rename";
+                    label.style.overflow = "hidden";
+                    label.style.textOverflow = "ellipsis";
+                    label.style.whiteSpace = "nowrap";
+                    label.style.pointerEvents = "auto";
+                    label.style.cursor = connected ? "pointer" : "default";
+                    label.title = connected
+                        ? "Click to select, double-click to rename"
+                        : "Connect an input to enable (double-click to rename)";
 
-                    label.onclick = (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        updateActiveVisuals(i);
-                    };
+                    if (connected) {
+                        ["pointerdown", "mousedown"].forEach(ev => {
+                            label.addEventListener(ev, e => e.stopPropagation());
+                        });
+                        label.onclick = (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            updateActiveVisuals(i);
+                        };
+                    }
 
                     label.ondblclick = (e) => {
                         e.preventDefault();
@@ -306,6 +554,7 @@ app.registerExtension({
                         input.style.outline = "none";
                         input.style.boxSizing = "border-box";
                         input.style.zIndex = "100";
+                        input.style.pointerEvents = "auto";
 
                         ["keydown", "keyup", "keypress", "pointerdown", "mousedown", "click", "dblclick"].forEach(ev => {
                             input.addEventListener(ev, evt => evt.stopPropagation());
@@ -354,34 +603,32 @@ app.registerExtension({
 
                     row.appendChild(pill);
                     row.appendChild(label);
-                    domContainer.appendChild(row);
+                    overlayEl.appendChild(row);
                 }
+
+                scheduleVueSync();
+                setTimeout(scheduleVueSync, 40);
+                setTimeout(scheduleVueSync, 160);
             };
 
-            const domW = node.addDOMWidget("toggle_switch_vue_ui", "div", domContainer, {
+            const domW = node.addDOMWidget("toggle_switch_vue_ui", "div", domAnchor, {
                 getValue() { return ""; },
                 setValue() {},
                 computeSize() {
                     return [0, -4];
                 }
             });
-            // Stop ComfyUI's DOM widget from swallowing canvas clicks!
             if (domW) {
                 domW.mouse = () => false;
                 domW.clicked = () => false;
                 domW.computeSize = () => [0, -4];
             }
 
-            node.computeSize = function () {
-                const numInputs = this.inputs ? this.inputs.length : 2;
-                return [140, getSnugHeight(numInputs)];
-            };
-
             node.renderVueDOM();
         };
 
         const onConnectionsChange = nodeType.prototype.onConnectionsChange;
-        nodeType.prototype.onConnectionsChange = function (type, slotIndex, isConnected, linkInfo, inputInfo) {
+        nodeType.prototype.onConnectionsChange = function (type) {
             onConnectionsChange?.apply(this, arguments);
             if (this._isConfiguring || this.configuring) return;
 
@@ -395,11 +642,11 @@ app.registerExtension({
         // ==========================================
         nodeType.prototype.onDrawForeground = function (ctx) {
             if (this.flags.collapsed) return;
-            // In Vue mode, let Vue DOM handle drawing
-            if (this.domElement || document.querySelector(".comfy-vue-node")) return;
+            if (isVueNodesMode()) return;
 
             const valWidget = this.widgets?.find(w => w.name === "selected_index");
             const selectedIdx = valWidget ? valWidget.value : 0;
+            const switchEntries = getSwitchInputEntries(this);
 
             const pillX = 18;
             const pillW = 28;
@@ -408,44 +655,46 @@ app.registerExtension({
 
             ctx.save();
 
-            for (let i = 0; i < (this.inputs?.length || 0); i++) {
-                const connPos = this.getConnectionPos(true, i);
-                const localY = (connPos && !isNaN(connPos[1])) 
-                    ? (connPos[1] - this.pos[1]) 
-                    : (30 + (i * 20) + 10);
+            for (const { slotIndex, switchIndex: i } of switchEntries) {
+                const connected = isSlotConnected(this, slotIndex);
+                const isSelected = connected && (selectedIdx === i);
+
+                const localY = getInputSlotLocalY(this, slotIndex, i);
                 const pillY = localY - (pillH / 2);
 
-                const isSelected = (selectedIdx === i);
-
-                // 1. Pill Track
                 ctx.beginPath();
                 if (ctx.roundRect) {
                     ctx.roundRect(pillX, pillY, pillW, pillH, pillRadius);
                 } else {
                     ctx.rect(pillX, pillY, pillW, pillH);
                 }
-                ctx.fillStyle = isSelected ? "#222830" : "#181818";
+                ctx.fillStyle = isSelected
+                    ? "#222830"
+                    : (connected ? "#181818" : "#141414");
                 ctx.fill();
 
-                // 2. Pill Border
                 ctx.lineWidth = 1.2;
-                ctx.strokeStyle = isSelected ? "#475a6e" : "#333333";
+                ctx.strokeStyle = isSelected
+                    ? "#475a6e"
+                    : (connected ? "#333333" : "#262626");
                 ctx.stroke();
 
-                // 3. Dot Only
                 const dotRadius = 4;
                 const dotY = pillY + (pillH / 2);
                 const dotX = isSelected ? (pillX + pillW - 6) : (pillX + 6);
 
                 ctx.beginPath();
                 ctx.arc(dotX, dotY, dotRadius, 0, Math.PI * 2);
-                ctx.fillStyle = isSelected ? "#7d99af" : "#2d2d2d";
+                ctx.fillStyle = isSelected
+                    ? "#7d99af"
+                    : (connected ? "#2d2d2d" : "#202020");
                 ctx.fill();
 
-                // 4. Custom or Default Label
                 const labelText = getCustomLabel(this, i);
                 ctx.font = "11px sans-serif";
-                ctx.fillStyle = isSelected ? "#ffffff" : "#777777";
+                ctx.fillStyle = isSelected
+                    ? "#ffffff"
+                    : (connected ? "#777777" : "#484848");
                 ctx.fillText(labelText, pillX + pillW + 8, localY + 4);
             }
 
@@ -454,17 +703,17 @@ app.registerExtension({
 
         // --- Single Click on Classic Canvas ---
         nodeType.prototype.onMouseDown = function (event, localPos) {
-            if (this.domElement || document.querySelector(".comfy-vue-node")) return;
+            if (isVueNodesMode()) return;
 
             const pillX = 18;
             const pillH = 14;
             const rowClickableWidth = 120;
+            const switchEntries = getSwitchInputEntries(this);
 
-            for (let i = 0; i < (this.inputs?.length || 0); i++) {
-                const connPos = this.getConnectionPos(true, i);
-                const localY = (connPos && !isNaN(connPos[1])) 
-                    ? (connPos[1] - this.pos[1]) 
-                    : (30 + (i * 20) + 10);
+            for (const { slotIndex, switchIndex: i } of switchEntries) {
+                if (!isSlotConnected(this, slotIndex)) continue;
+
+                const localY = getInputSlotLocalY(this, slotIndex, i);
                 const pillY = localY - (pillH / 2);
 
                 if (
@@ -494,13 +743,12 @@ app.registerExtension({
 
         // --- Double Click on Classic Canvas (Rename Input) ---
         nodeType.prototype.onDblClick = function (event, localPos) {
-            if (this.domElement || document.querySelector(".comfy-vue-node")) return;
+            if (isVueNodesMode()) return;
 
-            for (let i = 0; i < (this.inputs?.length || 0); i++) {
-                const connPos = this.getConnectionPos(true, i);
-                const localY = (connPos && !isNaN(connPos[1])) 
-                    ? (connPos[1] - this.pos[1]) 
-                    : (30 + (i * 20) + 10);
+            const switchEntries = getSwitchInputEntries(this);
+
+            for (const { slotIndex, switchIndex: i } of switchEntries) {
+                const localY = getInputSlotLocalY(this, slotIndex, i);
                 const pillY = localY - 7;
 
                 if (
