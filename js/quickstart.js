@@ -51,66 +51,98 @@ app.registerExtension({
             nodeType.prototype.onNodeCreated = function () {
                 onNodeCreated?.apply(this, arguments);
                 const node = this;
+
+                const NODE_WIDTH = 210;
+                const NODE_MIN_HEIGHT = 76;
+                node.size = [NODE_WIDTH, NODE_MIN_HEIGHT];
+                node.min_size = [140, NODE_MIN_HEIGHT];
+
                 const valueWidget = node.widgets?.find((w) => w.name === "value");
                 neutralizeWidget(valueWidget);
 
-                const getValStr = () => String(valueWidget ? valueWidget.value : 0);
-                const restartBtn = node.addWidget("button", getValStr(), getValStr(), function (val, canvas, targetNode) {
-                    const actualNode = targetNode || node;
-                    const newValue = Math.floor(Math.random() * 9007199254740991);
-                    const newStr = String(newValue);
+                const root = document.createElement("div");
+                root.style.display = "flex";
+                root.style.alignItems = "center";
+                root.style.width = "100%";
+                root.style.minWidth = "120px";
+                root.style.minHeight = "28px";
+                root.style.padding = "2px 0";
+                root.style.boxSizing = "border-box";
+                root.style.pointerEvents = "auto";
+                root.style.userSelect = "none";
 
-                    const valWidget = actualNode.widgets?.find((w) => w.name === "value");
-                    if (valWidget) {
-                        valWidget.value = newValue;
-                        if (valWidget._state) valWidget._state.value = newValue;
-                    }
-
-                    const btnWidget = actualNode.widgets?.find((w) => w.type === "button") || restartBtn;
-                    if (btnWidget) {
-                        btnWidget.name = newStr;
-                        btnWidget.label = newStr;
-                        btnWidget.value = newStr;
-                        if (btnWidget._state) {
-                            btnWidget._state.name = newStr;
-                            btnWidget._state.label = newStr;
-                            btnWidget._state.displayName = newStr;
-                            btnWidget._state.value = newStr;
-                        }
-                    }
-
-                    if (typeof actualNode.setDirtyCanvas === "function") actualNode.setDirtyCanvas(true, true);
-                    if (app.graph?.change) app.graph.change();
-                    app.queuePrompt(0);
+                ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "wheel"].forEach(evt => {
+                    root.addEventListener(evt, (e) => e.stopPropagation());
                 });
 
-                try {
-                    Object.defineProperties(restartBtn, {
-                        name: { get: getValStr, set: () => {}, configurable: true },
-                        label: { get: getValStr, set: () => {}, configurable: true },
-                        displayName: { get: getValStr, set: () => {}, configurable: true }
-                    });
-                } catch (e) {}
+                const btn = document.createElement("button");
+                btn.style.width = "100%";
+                btn.style.height = "28px";
+                btn.style.padding = "0 10px";
+                btn.style.backgroundColor = "#242424";
+                btn.style.color = "#eee";
+                btn.style.border = "1px solid #444";
+                btn.style.borderRadius = "4px";
+                btn.style.cursor = "pointer";
+                btn.style.fontFamily = "monospace";
+                btn.style.fontSize = "12px";
+                btn.style.overflow = "hidden";
+                btn.style.textOverflow = "ellipsis";
+                btn.style.whiteSpace = "nowrap";
+                btn.style.boxSizing = "border-box";
+                btn.style.transition = "background-color 0.12s, border-color 0.12s";
 
-                node.restartBtn = restartBtn;
+                btn.onmouseover = () => { btn.style.backgroundColor = "#303030"; btn.style.borderColor = "#555"; };
+                btn.onmouseout = () => { btn.style.backgroundColor = "#242424"; btn.style.borderColor = "#444"; };
+
+                const updateBtnText = () => {
+                    const strVal = String(valueWidget ? valueWidget.value : 0);
+                    btn.innerText = strVal;
+                    btn.title = `Seed: ${strVal} (Click to randomize & queue)`;
+                };
+
+                btn.onclick = (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const newValue = Math.floor(Math.random() * 9007199254740991);
+
+                    if (valueWidget) {
+                        valueWidget.value = newValue;
+                        if (valueWidget._state) valueWidget._state.value = newValue;
+                    }
+
+                    updateBtnText();
+
+                    if (typeof node.setDirtyCanvas === "function") node.setDirtyCanvas(true, true);
+                    if (app.graph?.change) app.graph.change();
+                    app.queuePrompt(0);
+                };
+
+                root.appendChild(btn);
+
+                node.addDOMWidget("quickstart_btn", "div", root, {
+                    serialize: false,
+                    getValue() { return ""; },
+                    setValue() {},
+                    computeSize(width) {
+                        return [width || node.size[0], 32];
+                    }
+                });
+
+                node.onResize = function (size) {
+                    if (size[0] < 140) size[0] = 140;
+                    if (size[1] < NODE_MIN_HEIGHT) size[1] = NODE_MIN_HEIGHT;
+                };
+
+                node.updateQuickstartBtn = updateBtnText;
+                updateBtnText();
             };
 
             const onConfigure = nodeType.prototype.onConfigure;
             nodeType.prototype.onConfigure = function (info) {
                 onConfigure?.apply(this, arguments);
-                const valueWidget = this.widgets?.find((w) => w.name === "value");
-                const btnWidget = this.widgets?.find((w) => w.type === "button") || this.restartBtn;
-                if (valueWidget && btnWidget) {
-                    const strVal = String(valueWidget.value);
-                    btnWidget.name = strVal;
-                    btnWidget.label = strVal;
-                    btnWidget.value = strVal;
-                    if (btnWidget._state) {
-                        btnWidget._state.name = strVal;
-                        btnWidget._state.label = strVal;
-                        btnWidget._state.displayName = strVal;
-                        btnWidget._state.value = strVal;
-                    }
+                if (this.updateQuickstartBtn) {
+                    this.updateQuickstartBtn();
                 }
             };
         }
