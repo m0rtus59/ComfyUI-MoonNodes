@@ -420,6 +420,14 @@ app.registerExtension({
                 content.style.height = "100%";
                 content.style.outline = "none";
                 content.style.pointerEvents = "auto";
+                content.style.overscrollBehavior = "contain";
+
+                // Vue's canvas can otherwise consume wheel events from DOM widgets as
+                // workspace zoom/pan input. Stop propagation without cancelling the
+                // browser's default scrolling of this overflow container.
+                div.addEventListener("wheel", (event) => {
+                    event.stopPropagation();
+                }, { capture: true, passive: true });
 
                 // Keep Ctrl+A inside the Markdown display instead of triggering
                 // ComfyUI's canvas-wide select-all shortcut.
@@ -454,7 +462,9 @@ app.registerExtension({
                 copyButton.style.fontSize = "15px";
                 copyButton.style.lineHeight = "22px";
                 copyButton.style.cursor = "pointer";
-                copyButton.style.pointerEvents = "auto";
+                copyButton.style.pointerEvents = "none";
+                copyButton.style.opacity = "0";
+                copyButton.style.transition = "opacity 0.15s ease, background 0.15s ease, color 0.15s ease";
                 copyButton.addEventListener("mouseenter", () => {
                     copyButton.style.background = "#444";
                     copyButton.style.color = "#ffffff";
@@ -465,6 +475,17 @@ app.registerExtension({
                 });
                 copyButton.addEventListener("click", () => {
                     copyMarkdownText(copyButton, this.properties?.markdown_text ?? "");
+                });
+
+                // Keep the copy control out of the way while reading. It remains
+                // reachable on hover and becomes interactive only while visible.
+                div.addEventListener("mouseenter", () => {
+                    copyButton.style.opacity = "1";
+                    copyButton.style.pointerEvents = "auto";
+                });
+                div.addEventListener("mouseleave", () => {
+                    copyButton.style.opacity = "0";
+                    copyButton.style.pointerEvents = "none";
                 });
 
                 div.append(content, copyButton);
