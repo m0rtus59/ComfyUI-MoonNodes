@@ -508,7 +508,11 @@ app.registerExtension({
 
                 this.addDOMWidget("markdown_display", "div", div, {
                     vueNodeRenderer: "dom",
-                    getHeight: () => Math.max(50, (this.size?.[1] ?? 220) - 46),
+                    // getHeight() is interpreted by ComfyUI as the widget's MINIMUM
+                    // height, not its current height. Deriving it from node.size makes
+                    // LiteGraph increase the minimum every time the node grows, so it
+                    // can never be shrunk again.
+                    getMinHeight: () => 50,
                     getValue() { return content.innerHTML; },
                     setValue(v) { content.innerHTML = v; }
                 });
