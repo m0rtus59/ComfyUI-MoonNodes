@@ -385,6 +385,16 @@ app.registerExtension({
     async beforeRegisterNodeDef(nodeType, nodeData, app) {
         if (nodeData.name === "MoonMarkdownOutput") {
             
+            // Register before onNodeCreated so addDOMWidget's onResize chaining
+            // picks up this handler for every Moon Markdown Output instance.
+            const onResize = nodeType.prototype.onResize;
+            nodeType.prototype.onResize = function(size) {
+                onResize?.apply(this, arguments);
+                if (this.markdownWidget) {
+                    this.markdownWidget.style.height = Math.max(50, size[1] - 46) + "px";
+                }
+            };
+
             const onNodeCreated = nodeType.prototype.onNodeCreated;
             nodeType.prototype.onNodeCreated = function() {
                 onNodeCreated?.apply(this, arguments);
@@ -507,17 +517,6 @@ app.registerExtension({
                 this.markdownWidget = div;
                 this.size = [450, 220];
                 div.style.height = "174px";
-            };
-
-            // Keep the DOM viewport synchronized with the node's live height.
-            // Vue uses getHeight() for widget layout; this explicit height also
-            // keeps the embedded scroll viewport filling the resized DOM widget.
-            const onResize = nodeType.prototype.onResize;
-            nodeType.prototype.onResize = function(size) {
-                onResize?.apply(this, arguments);
-                if (this.markdownWidget) {
-                    this.markdownWidget.style.height = Math.max(50, size[1] - 46) + "px";
-                }
             };
 
             // Restore the rendered Markdown HTML from properties when tabbing back or loading
