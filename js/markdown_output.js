@@ -406,7 +406,6 @@ app.registerExtension({
                 div.style.pointerEvents = "auto";
                 div.style.flex = "none";
                 div.style.minHeight = "0";
-                div.style.maxHeight = "174px";
 
                 const content = document.createElement("div");
                 content.className = "moon-markdown-content";
@@ -499,7 +498,7 @@ app.registerExtension({
 
                 this.addDOMWidget("markdown_display", "div", div, {
                     vueNodeRenderer: "dom",
-                    getHeight: () => this.markdownWidget?.offsetHeight ?? 174,
+                    getHeight: () => Math.max(50, (this.size?.[1] ?? 220) - 46),
                     getValue() { return content.innerHTML; },
                     setValue(v) { content.innerHTML = v; }
                 });
@@ -507,6 +506,18 @@ app.registerExtension({
                 this.markdownContainer = content;
                 this.markdownWidget = div;
                 this.size = [450, 220];
+                div.style.height = "174px";
+            };
+
+            // Keep the DOM viewport synchronized with the node's live height.
+            // Vue uses getHeight() for widget layout; this explicit height also
+            // keeps the embedded scroll viewport filling the resized DOM widget.
+            const onResize = nodeType.prototype.onResize;
+            nodeType.prototype.onResize = function(size) {
+                onResize?.apply(this, arguments);
+                if (this.markdownWidget) {
+                    this.markdownWidget.style.height = Math.max(50, size[1] - 46) + "px";
+                }
             };
 
             // Restore the rendered Markdown HTML from properties when tabbing back or loading
