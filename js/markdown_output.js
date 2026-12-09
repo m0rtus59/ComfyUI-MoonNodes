@@ -404,6 +404,9 @@ app.registerExtension({
                 div.style.borderRadius = "4px";
                 div.style.boxSizing = "border-box";
                 div.style.pointerEvents = "auto";
+                div.style.flex = "none";
+                div.style.minHeight = "0";
+                div.style.maxHeight = "174px";
 
                 const content = document.createElement("div");
                 content.className = "moon-markdown-content";
@@ -412,22 +415,26 @@ app.registerExtension({
                 content.style.fontFamily = "sans-serif";
                 content.style.fontSize = "13px";
                 content.style.lineHeight = "1.5";
+                content.style.position = "absolute";
+                content.style.inset = "0";
                 content.style.overflowY = "auto";
                 content.style.padding = "10px";
                 content.style.paddingTop = "10px";
                 content.style.boxSizing = "border-box";
                 content.style.width = "100%";
-                content.style.height = "100%";
+                content.style.height = "auto";
+                content.style.minHeight = "0";
                 content.style.outline = "none";
                 content.style.pointerEvents = "auto";
                 content.style.overscrollBehavior = "contain";
+                content.dataset.captureWheel = "true";
 
-                // Vue's canvas can otherwise consume wheel events from DOM widgets as
-                // workspace zoom/pan input. Stop propagation without cancelling the
-                // browser's default scrolling of this overflow container.
-                div.addEventListener("wheel", (event) => {
-                    event.stopPropagation();
-                }, { capture: true, passive: true });
+                // Vue forwards wheel gestures to the canvas unless a focused widget
+                // explicitly captures them. Focus this scroll region on pointer entry
+                // so ordinary wheel scrolling stays inside the Markdown output.
+                content.addEventListener("pointerenter", () => {
+                    content.focus({ preventScroll: true });
+                });
 
                 // Keep Ctrl+A inside the Markdown display instead of triggering
                 // ComfyUI's canvas-wide select-all shortcut.
@@ -491,6 +498,8 @@ app.registerExtension({
                 div.append(content, copyButton);
 
                 this.addDOMWidget("markdown_display", "div", div, {
+                    vueNodeRenderer: "dom",
+                    getHeight: () => this.markdownWidget?.offsetHeight ?? 174,
                     getValue() { return content.innerHTML; },
                     setValue(v) { content.innerHTML = v; }
                 });
@@ -506,12 +515,6 @@ app.registerExtension({
                 onConfigure?.apply(this, arguments);
                 if (this.properties && this.properties.markdown_text !== undefined && this.markdownContainer) {
                     this.markdownContainer.innerHTML = parseMarkdown(this.properties.markdown_text);
-                }
-            };
-
-            nodeType.prototype.onResize = function(size) {
-                if (this.markdownWidget) {
-                    this.markdownWidget.style.height = (size[1] - 46) + "px";
                 }
             };
 
