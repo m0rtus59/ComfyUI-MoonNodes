@@ -385,6 +385,10 @@ app.registerExtension({
     async beforeRegisterNodeDef(nodeType, nodeData, app) {
         if (nodeData.name === "MoonMarkdownOutput") {
             
+            // Let ComfyUI's DOM-widget layout own the available height. Its Vue
+            // renderer already sizes the widget element from widgetState.size; a
+            // second node-size calculation here produces renderer-specific bezels.
+            
             const onNodeCreated = nodeType.prototype.onNodeCreated;
             nodeType.prototype.onNodeCreated = function() {
                 onNodeCreated?.apply(this, arguments);
@@ -397,13 +401,15 @@ app.registerExtension({
                 div.className = "moon-markdown-container";
                 div.style.position = "relative";
                 div.style.width = "100%";
-                div.style.height = "174px";
+                div.style.height = "100%";
                 div.style.overflow = "hidden";
                 div.style.backgroundColor = "#121212";
                 div.style.border = "1px solid #333333";
                 div.style.borderRadius = "4px";
                 div.style.boxSizing = "border-box";
                 div.style.pointerEvents = "auto";
+                div.style.flex = "none";
+                div.style.minHeight = "0";
 
                 const content = document.createElement("div");
                 content.className = "moon-markdown-content";
@@ -412,14 +418,26 @@ app.registerExtension({
                 content.style.fontFamily = "sans-serif";
                 content.style.fontSize = "13px";
                 content.style.lineHeight = "1.5";
+                content.style.position = "absolute";
+                content.style.inset = "0";
                 content.style.overflowY = "auto";
                 content.style.padding = "10px";
                 content.style.paddingTop = "10px";
                 content.style.boxSizing = "border-box";
                 content.style.width = "100%";
-                content.style.height = "100%";
+                content.style.height = "auto";
+                content.style.minHeight = "0";
                 content.style.outline = "none";
                 content.style.pointerEvents = "auto";
+                content.style.overscrollBehavior = "contain";
+                content.dataset.captureWheel = "true";
+
+                // Vue forwards wheel gestures to the canvas unless a focused widget
+                // explicitly captures them. Focus this scroll region on pointer entry
+                // so ordinary wheel scrolling stays inside the Markdown output.
+                content.addEventListener("pointerenter", () => {
+                    content.focus({ preventScroll: true });
+                });
 
                 // Keep Ctrl+A inside the Markdown display instead of triggering
                 // ComfyUI's canvas-wide select-all shortcut.
@@ -454,7 +472,9 @@ app.registerExtension({
                 copyButton.style.fontSize = "15px";
                 copyButton.style.lineHeight = "22px";
                 copyButton.style.cursor = "pointer";
-                copyButton.style.pointerEvents = "auto";
+                copyButton.style.pointerEvents = "none";
+                copyButton.style.opacity = "0";
+                copyButton.style.transition = "opacity 0.15s ease, background 0.15s ease, color 0.15s ease";
                 copyButton.addEventListener("mouseenter", () => {
                     copyButton.style.background = "#444";
                     copyButton.style.color = "#ffffff";
@@ -467,9 +487,26 @@ app.registerExtension({
                     copyMarkdownText(copyButton, this.properties?.markdown_text ?? "");
                 });
 
+                // Keep the copy control out of the way while reading. It remains
+                // reachable on hover and becomes interactive only while visible.
+                div.addEventListener("mouseenter", () => {
+                    copyButton.style.opacity = "1";
+                    copyButton.style.pointerEvents = "auto";
+                });
+                div.addEventListener("mouseleave", () => {
+                    copyButton.style.opacity = "0";
+                    copyButton.style.pointerEvents = "none";
+                });
+
                 div.append(content, copyButton);
 
                 this.addDOMWidget("markdown_display", "div", div, {
+                    vueNodeRenderer: "dom",
+                    // getHeight() is interpreted by ComfyUI as the widget's MINIMUM
+                    // height, not its current height. Deriving it from node.size makes
+                    // LiteGraph increase the minimum every time the node grows, so it
+                    // can never be shrunk again.
+                    getMinHeight: () => 50,
                     getValue() { return content.innerHTML; },
                     setValue(v) { content.innerHTML = v; }
                 });
@@ -477,6 +514,7 @@ app.registerExtension({
                 this.markdownContainer = content;
                 this.markdownWidget = div;
                 this.size = [450, 220];
+                div.style.height = "100%";
             };
 
             // Restore the rendered Markdown HTML from properties when tabbing back or loading
@@ -485,12 +523,6 @@ app.registerExtension({
                 onConfigure?.apply(this, arguments);
                 if (this.properties && this.properties.markdown_text !== undefined && this.markdownContainer) {
                     this.markdownContainer.innerHTML = parseMarkdown(this.properties.markdown_text);
-                }
-            };
-
-            nodeType.prototype.onResize = function(size) {
-                if (this.markdownWidget) {
-                    this.markdownWidget.style.height = (size[1] - 46) + "px";
                 }
             };
 
