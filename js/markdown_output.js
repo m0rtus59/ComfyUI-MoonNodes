@@ -385,16 +385,10 @@ app.registerExtension({
     async beforeRegisterNodeDef(nodeType, nodeData, app) {
         if (nodeData.name === "MoonMarkdownOutput") {
             
-            // Register before onNodeCreated so addDOMWidget's onResize chaining
-            // picks up this handler for every Moon Markdown Output instance.
-            const onResize = nodeType.prototype.onResize;
-            nodeType.prototype.onResize = function(size) {
-                onResize?.apply(this, arguments);
-                if (this.markdownWidget) {
-                    this.markdownWidget.style.height = Math.max(50, size[1] - 46) + "px";
-                }
-            };
-
+            // Let ComfyUI's DOM-widget layout own the available height. Its Vue
+            // renderer already sizes the widget element from widgetState.size; a
+            // second node-size calculation here produces renderer-specific bezels.
+            
             const onNodeCreated = nodeType.prototype.onNodeCreated;
             nodeType.prototype.onNodeCreated = function() {
                 onNodeCreated?.apply(this, arguments);
@@ -407,7 +401,7 @@ app.registerExtension({
                 div.className = "moon-markdown-container";
                 div.style.position = "relative";
                 div.style.width = "100%";
-                div.style.height = "174px";
+                div.style.height = "100%";
                 div.style.overflow = "hidden";
                 div.style.backgroundColor = "#121212";
                 div.style.border = "1px solid #333333";
@@ -520,7 +514,7 @@ app.registerExtension({
                 this.markdownContainer = content;
                 this.markdownWidget = div;
                 this.size = [450, 220];
-                div.style.height = "174px";
+                div.style.height = "100%";
             };
 
             // Restore the rendered Markdown HTML from properties when tabbing back or loading
