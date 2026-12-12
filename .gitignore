@@ -224,3 +224,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Gemini model list: created on first run, updated by the Fetch button, not tracked
+models.txt

@@ -39,6 +39,7 @@ from google import genai
 from google.genai import types
 
 import comfy.model_management
+from ..core.gemini_models import get_models, save_models
 from comfy_api.latest import io
 from server import PromptServer
 
@@ -66,7 +67,6 @@ def _backup_history(session_id):
         pass
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-MODELS_PATH = os.path.join(ROOT_DIR, "models.txt")
 API_KEY_PATH = os.path.join(ROOT_DIR, "api_key.txt")
 PROMPTS_DIR = os.path.join(ROOT_DIR, "prompts")
 os.makedirs(PROMPTS_DIR, exist_ok=True)
@@ -174,35 +174,6 @@ def is_retryable_error(ex: Exception) -> bool:
     """Checks if an error is eligible for auto-failover or reconnection."""
     msg = str(ex).lower()
     return is_quota_error(ex) or ("client has been closed" in msg) or ("closed" in msg and "client" in msg)
-
-def get_models():
-    """Reads models from models.txt."""
-    default_models = [
-        "gemini-pro-latest",
-        "gemini-flash-latest",
-        "gemini-flash-lite-latest",
-        "gemini-3.1-pro-preview",
-        "gemini-3.1-flash-lite",
-        "gemini-3.0-pro",
-        "gemini-3.0-flash",
-        "gemini-2.5-pro",
-        "gemini-2.5-flash"
-    ]
-    if not os.path.exists(MODELS_PATH):
-        try:
-            with open(MODELS_PATH, "w", encoding="utf-8") as f:
-                f.write("# Add one model name or dynamic pointer per line.\n")
-                f.write("# Lines starting with '#' are ignored.\n")
-                f.write("\n".join(default_models))
-        except Exception:
-            pass
-            
-    try:
-        with open(MODELS_PATH, "r", encoding="utf-8") as f:
-            models = [line.strip() for line in f if line.strip() and not line.startswith("#")]
-        return models if models else default_models
-    except Exception:
-        return default_models
 
 def build_clean_history(incoming_history, user_message):
     """Converts the frontend history into Content objects.
@@ -451,9 +422,8 @@ async def handle_fetch_models(request):
         new_ones = [m for m in fetched if m not in existing_set]
         combined = existing + new_ones
 
-        with open(MODELS_PATH, "w", encoding="utf-8") as f:
-            f.write("# Gemini Model List\n")
-            f.write("\n".join(combined))
+        if not save_models(combined):
+            return web.json_response({"success": False, "error": "Could not write models.txt (folder not writable?)."})
 
         return web.json_response({"success": True, "models": combined})
     except Exception as e:

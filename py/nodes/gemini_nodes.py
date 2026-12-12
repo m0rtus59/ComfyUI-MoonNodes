@@ -13,38 +13,7 @@ _SESSIONS = {}
 _LAST_IMAGE_HASH = {}
 _CACHED_SETUP = {}
 
-def get_models():
-    """Reads models from models.txt in the main repository directory."""
-    # Go up two folder levels (from py/nodes/ back to repo root)
-    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    models_path = os.path.join(root_dir, "models.txt")
-    
-    default_models = [
-        "gemini-3.5-flash",
-        "gemini-3.5-pro",
-        "gemini-3.0-flash",
-        "gemini-3.0-pro",
-        "gemini-2.5-flash",
-        "gemini-2.5-pro"
-    ]
-    
-    # Create default file if it doesn't exist
-    if not os.path.exists(models_path):
-        try:
-            with open(models_path, "w") as f:
-                f.write("# Add one model name per line.\n")
-                f.write("# Lines starting with '#' are ignored.\n")
-                f.write("\n".join(default_models))
-        except Exception:
-            pass # Fail silently to defaults if folder is read-only
-            
-    # Read the file
-    try:
-        with open(models_path, "r") as f:
-            models = [line.strip() for line in f if line.strip() and not line.startswith("#")]
-        return models if models else default_models
-    except Exception:
-        return default_models
+from ..core.gemini_models import get_models  # models.txt is untracked; falls back to a default list
 
 MODELS = get_models()
 
