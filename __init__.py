@@ -12,11 +12,13 @@ from .py.nodes.moon_wildcards import MoonSimpleWildcards
 from .py.nodes.moon_segs_to_indexed_masks import MoonSEGSToIndexedMasks
 from .py.nodes.moon_toggle_switch import MoonToggleSwitch
 from .py.nodes.moon_text_concat import MoonTextConcat
+from .py.nodes.gemini_chat_v2 import GeminiChatV2
 
 NODE_CLASS_MAPPINGS = {
     "MoonTextConcat": MoonTextConcat,
     "MoonToggleSwitch": MoonToggleSwitch,
     "GeminiPersistentChat": GeminiPersistentChat,
+    "GeminiChatV2": GeminiChatV2,
     "GeminiAdvancedSettings": GeminiAdvancedSettings,
     "ClearableTextInput": ClearableTextInput,
     "MoonMaskMaker": MoonMaskMaker,
@@ -36,6 +38,7 @@ NODE_CLASS_MAPPINGS = {
 
 NODE_DISPLAY_NAME_MAPPINGS = {
     "GeminiPersistentChat": "♊ Gemini Persistent Chat",
+    "GeminiChatV2": "♊ Gemini Persistent Chat (New)",
     "GeminiAdvancedSettings": "♊ Gemini Advanced Settings",
     "ClearableTextInput": "🫙 Clearable Text Input",
     "MoonMaskMaker": "🌗 Moon Mask Maker Simple",

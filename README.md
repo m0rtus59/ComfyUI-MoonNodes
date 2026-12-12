@@ -124,6 +124,8 @@ A native connection to the Google Gemini API.
 * **Multimodal input**: Image tensors can be passed directly from the workflow.
 * **Custom models**: Available Gemini models are read from a local `models.txt` file.
 
+> **Two versions:** `♊ Gemini Persistent Chat` is the original node (with `♊ Gemini Advanced Settings`) and is kept so existing workflows keep working. `♊ Gemini Persistent Chat (New)` is the reworked version with its own chat/settings UI, multi-key rotation with failover, system prompts saved as files in `prompts/`, and a model list you can fetch from the API. Both read `models.txt`; the new one keeps its API keys in a local, git-ignored `api_key.txt`.
+
 ### 2. **Clearable Text Input**
 
 A text input node that clears its contents after execution.

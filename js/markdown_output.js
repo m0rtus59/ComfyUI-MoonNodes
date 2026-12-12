@@ -102,6 +102,16 @@ function copyMarkdownText(button, text) {
 function parseInlineMarkdown(html) {
     if (!html) return "";
 
+    // 0. Hyperlinks ([text](url)). Done first so "_", "*" and "~" inside a URL are not turned into emphasis,
+    // and only http(s)/mailto links are kept: the old version put the raw URL into href="...", so a `"`
+    // (or a javascript: URL) in model output could inject attributes into the chat.
+    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, rawUrl) => {
+        const url = rawUrl.trim().split(/\s+/)[0];
+        if (!/^(https?:\/\/|mailto:)/i.test(url)) return match;
+        const safeUrl = url.replace(/"/g, "&quot;").replace(/_/g, "%5F").replace(/\*/g, "%2A").replace(/~/g, "%7E");
+        return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="color:#61afef;text-decoration:none;border-bottom:1px dashed #61afef;cursor:pointer;" onmouseover="this.style.color='#98c379';this.style.borderBottomColor='#98c379'" onmouseout="this.style.color='#61afef';this.style.borderBottomColor='#61afef'">${label}</a>`;
+    });
+
     // 1. Inline Code (escapes `code` blocks safely)
     html = html.replace(/`([^`]+)`/g, '<code style="background:#252525;padding:2px 6px;border-radius:3px;font-family:monospace;color:#e06c75;border:1px solid #333;font-size:12px;">$1</code>');
 
@@ -119,8 +129,6 @@ function parseInlineMarkdown(html) {
     // 5. Strikethrough (~~text~~)
     html = html.replace(/~~(.*?)~~/g, '<span style="text-decoration:line-through;color:#888;">$1</span>');
 
-    // 6. Hyperlinks ([text](url))
-    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" style="color:#61afef;text-decoration:none;border-bottom:1px dashed #61afef;cursor:pointer;transition:color 0.15s;" onmouseover="this.style.color=\'#98c379\';this.style.borderBottomColor=\'#98c379\'" onmouseout="this.style.color=\'#61afef\';this.style.borderBottomColor=\'#61afef\'">$1</a>');
 
     // 7. Inline LaTeX ($E = mc^2$ - ignores spaces at boundary boundaries to avoid currency symbol clashes)
     html = html.replace(/\$(?!\s)([^\$]+?)(?<!\s)\$/g, '<span style="font-family:\'Times New Roman\',Times,serif;font-size:14px;color:#e5c07b;font-style:italic;padding:0 2px;">$1</span>');
