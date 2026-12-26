@@ -94,20 +94,7 @@ function getInputSlotLocalY(node, slotIndex, fallbackRowIndex) {
     return 14 + fallbackRowIndex * 20;
 }
 
-function getVueInputSlotLocalY(node, overlayEl, slotIndex, fallbackRowIndex, nodeEl) {
-    // Preferred: measure the real Vue slot dot in the DOM. Both rects come from the
-    // same frame, so pan/zoom lag between litegraph's ds and the CSS transform can't skew it.
-    if (nodeEl) {
-        const dot = nodeEl.querySelector(`[data-slot-key$="-${slotIndex}-input"]`);
-        const overlayRect = overlayEl.getBoundingClientRect();
-        if (dot && overlayRect.height > 0) {
-            const r = dot.getBoundingClientRect();
-            const scale = overlayRect.height / (overlayEl.offsetHeight || overlayRect.height) || 1;
-            const y = (r.top + r.height / 2 - overlayRect.top) / scale;
-            if (Number.isFinite(y)) return y;
-        }
-    }
-
+function getVueInputSlotLocalY(node, overlayEl, slotIndex, fallbackRowIndex) {
     const pos = typeof node.getInputPos === "function"
         ? node.getInputPos(slotIndex)
         : node.getConnectionPos?.(true, slotIndex);
@@ -206,16 +193,6 @@ app.registerExtension({
         function handleDynamicInputs(node) {
             if (!node.inputs || node.inputs.length === 0) return;
             if (node._isConfiguring || node.configuring) return;
-            if (app.configuringGraph) {
-                // links may not be restored yet -> would look "unconnected"; retry once after load
-                if (!node._moonRetry) {
-                    node._moonRetry = setTimeout(() => { node._moonRetry = 0; handleDynamicInputs(node); }, 300);
-                }
-                return;
-            }
-            if (node._moonRebuilding) return;
-            node._moonRebuilding = true;
-            try {
 
             // Remove leftover unconnected selected_index socket from older saved workflows
             for (let i = node.inputs.length - 1; i >= 0; i--) {
@@ -261,9 +238,6 @@ app.registerExtension({
             syncSockets(node);
             updateNodeSize(node);
             if (node.renderVueDOM) node.renderVueDOM();
-            } finally {
-                node._moonRebuilding = false;
-            }
         }
 
         const origArrange = nodeType.prototype.arrange;
@@ -387,7 +361,6 @@ app.registerExtension({
                     observedNodeEl = nodeEl;
                     nodeResizeObserver = new ResizeObserver(() => scheduleVueSync());
                     nodeResizeObserver.observe(nodeEl);
-                    watchShell(nodeEl);
                 }
 
                 if (node.flags?.collapsed || nodeEl.offsetHeight < 48) {
@@ -401,7 +374,7 @@ app.registerExtension({
                 for (let r = 0; r < rows.length; r++) {
                     const row = rows[r];
                     const slotIdx = parseInt(row.dataset.slotIndex || String(r), 10);
-                    const centerY = getVueInputSlotLocalY(node, overlayEl, slotIdx, r, nodeEl);
+                    const centerY = getVueInputSlotLocalY(node, overlayEl, slotIdx, r);
 
                     const newTop = Math.round((centerY - 9) * 10) / 10;
                     if (Math.abs((parseFloat(row.style.top) || 0) - newTop) > 0.2) {
@@ -423,32 +396,18 @@ app.registerExtension({
             });
             anchorObserver.observe(domAnchor);
 
-            // Vue can unmount/re-mount the node shell (collapse, subgraph enter/exit,
-            // re-render) without any size change, which orphans the overlay. Watch for that.
-            let shellMutationObserver = null;
-            function watchShell(nodeEl) {
-                if (shellMutationObserver) shellMutationObserver.disconnect();
-                shellMutationObserver = new MutationObserver(() => {
-                    if (overlayEl.parentElement !== nodeEl) scheduleVueSync();
-                });
-                shellMutationObserver.observe(nodeEl, { childList: true });
-            }
-            // Cheap watchdog for the "anchor moved to a brand-new shell" case.
+            // Vue can re-mount the node shell without any resize, leaving the overlay orphaned.
             const healTimer = setInterval(() => {
-                if (!node.graph) return; // node removed
-                if (!isVueNodesMode() || !domAnchor.isConnected) return;
+                if (!node.graph || !isVueNodesMode() || !domAnchor.isConnected) return;
                 const shell = domAnchor.closest(".lg-node, .comfy-vue-node, .vue-node, [data-node-id]");
-                if (shell && (overlayEl.parentElement !== shell || overlayEl.children.length === 0)) {
+                if (shell && overlayEl.parentElement !== shell) {
                     if (overlayEl.children.length === 0) node.renderVueDOM?.();
                     scheduleVueSync();
                 }
-            }, 750);
+            }, 1000);
             const prevOnRemoved = node.onRemoved;
             node.onRemoved = function () {
                 clearInterval(healTimer);
-                nodeResizeObserver?.disconnect();
-                anchorObserver.disconnect();
-                shellMutationObserver?.disconnect();
                 overlayEl.remove();
                 return prevOnRemoved?.apply(this, arguments);
             };
